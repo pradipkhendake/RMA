@@ -1,0 +1,221 @@
+1. WHAT SLURM IS AND WHY CLUSTERS NEED IT
+--------------------------------------------------------------------
+- Slurm stands for Simple Linux Utility for Resource Management.
+- It is an open-source workload manager and job scheduler used on
+  Linux clusters, enterprise compute pools, and supercomputers.
+- Without a scheduler, users logging into shared machines could
+  overload CPUs or RAM, cause out-of-memory crashes, block other
+  users, and leave no clear record of who used what.
+- Slurm handles three core responsibilities:
+  1. Resource allocation : Reserves CPUs, memory (RAM), GPUs, or
+     whole/partial nodes for a requested time window.
+  2. Queue & scheduling  : Places submitted jobs into a waiting queue
+     and decides run order using availability, priority, fair-share,
+     partition rules, and Quality of Service (QoS).
+  3. Execution & tracking: Starts tasks on assigned nodes, enforces
+     limits, cleans up processes afterward, and records job history.
+
+
+2. DAEMONS, NODES, AND CLUSTER ARCHITECTURE
+--------------------------------------------------------------------
+- Login / Head Node:
+  Gateway machine where users connect (often via SSH), edit scripts,
+  compile code, and run commands like sbatch, srun, and squeue.
+  Heavy compute workloads are normally kept off this node so user
+  sessions stay responsive.
+
+- Controller Node -> slurmctld:
+  Central scheduling daemon ("the brain"). It tracks node states,
+  maintains the job queue, runs scheduling logic, dispatches work
+  to compute nodes, and syncs accounting data. Production setups
+  can run a backup slurmctld for high availability.
+
+- Compute Nodes -> slurmd:
+  Worker machines that run user jobs. Each compute node runs
+  slurmd, which manages local node resources, launches/monitors
+  tasks, reports node health/status to slurmctld, and cleans up
+  after jobs finish or time out.
+
+- Accounting Daemon -> slurmdbd + Database (MariaDB / MySQL):
+  slurmdbd (Slurm Database Daemon) communicates with a relational
+  database (commonly MariaDB or MySQL) to store completed job
+  records, CPU/GPU/memory usage, user and account associations,
+  fair-share weights, and QoS limits. Smaller setups often run
+  slurmdbd on the controller host; larger clusters may isolate it.
+
+- Authentication -> munge:
+  Cryptographic authentication service running across nodes in the
+  cluster. Every node must share the exact same munge key and keep
+  system clocks synchronized (e.g., via NTP/chrony) so RPC messages
+  between daemons and nodes are trusted.
+
+- Controller vs. Compute in Real Clusters:
+  * Standard industry design: Keep slurmctld (and often slurmdbd)
+    on controller/management nodes, and run slurmd on separate
+    compute nodes.
+  * Can slurmd run on the controller? Yes, technically—if you
+    install slurmd there and include that host in slurm.conf.
+  * Why industry usually avoids slurmd on the controller: Heavy
+    user jobs can starve CPU, memory, or I/O, slowing or crashing
+    slurmctld and disrupting scheduling for everyone. Running
+    slurmd on the controller is mainly for single-VM labs,
+    learning, or small constrained test setups.
+
+
+3. KEY CONCEPTS AND NODE / JOB STATES
+--------------------------------------------------------------------
+- Node       : A single physical server or VM with cores, RAM, and
+               optional GPUs or local disk.
+- Partition  : A named group/pool of nodes with policy settings such
+               as time limits, max nodes, or allowed users/accounts.
+               An asterisk (*) next to a partition name in sinfo
+               indicates the default partition.
+- Job        : A user's work request submitted to Slurm, assigned a
+               unique Job ID (e.g., 1042).
+- Job Step   : A sub-task launched inside an existing job allocation,
+               commonly created with srun.
+- Job Array  : A single submission that runs many similar tasks
+               indexed by $SLURM_ARRAY_TASK_ID (useful for parameter
+               sweeps or batching input files).
+
+Common Node States (seen in sinfo):
+- idle       : Available with free resources to accept jobs.
+- alloc      : Allocated/busy running assigned jobs.
+- mix        : Partially allocated (some cores/resources in use,
+               some still free when sharing is allowed).
+- down       : Unavailable/offline due to a fault or admin action.
+- drain      : Not accepting new jobs; letting running jobs finish
+               (commonly used before maintenance).
+- drained    : Finished running jobs while drained, now held out of
+               service until brought back up.
+
+Common Job States (seen in squeue / sacct):
+- PD (Pending)   : Waiting in queue (e.g., waiting for resources,
+                   priority, or partition limits).
+- R  (Running)   : Actively executing on assigned node(s).
+- CG (Completing): Finishing up / cleaning up processes on nodes.
+- CD (Completed) : Finished with exit code 0.
+- F  (Failed)    : Exited with a non-zero error code.
+- TO (Timeout)   : Hit the --time limit and was terminated.
+- CA (Cancelled) : Cancelled by the user or an administrator.
+
+
+4. CORE COMMANDS AND PRACTICAL EXAMPLES
+--------------------------------------------------------------------
+Cluster & Job Visibility:
+- sinfo
+  Shows partitions, node lists, availability, and node states.
+  Example: sinfo -N -l    (detailed per-node view)
+
+- squeue
+  Shows pending and running jobs in the queue.
+  Example: squeue -u $USER
+  Example: squeue --start   (estimated start times when configured)
+
+- sacct
+  Queries historical and current job accounting data (requires
+  accounting/slurmdbd to be configured).
+  Example: sacct -j 1042 --format=JobID,JobName,Partition,State,Elapsed,ExitCode
+
+Submitting & Running Jobs:
+- sbatch <script.sh>
+  Submits a non-interactive batch script to be queued and run.
+  Example: sbatch train.sh
+
+- srun <command>
+  Runs a command/task; inside a batch script it creates a job step,
+  and outside a job it can start an interactive session.
+  Example: srun --pty --time=00:30:00 --mem=4G bash
+
+- salloc [options]
+  Allocates resources first and opens a shell on the current host
+  where you can run srun commands against that allocation.
+  Example: salloc -n 4 --time=00:20:00
+
+Managing & Inspecting Objects:
+- scancel <job_id>
+  Cancels a pending or running job.
+  Example: scancel 1042
+  Example: scancel -u $USER   (cancel your jobs)
+
+- scontrol
+  Inspects or modifies cluster state, jobs, nodes, and partitions.
+  Example: scontrol show config
+  Example: scontrol show node <nodename>
+  Example: scontrol update NodeName=<nodename> State=RESUME
+           (bring a drained/down node back to service after fixing)
+
+
+5. BATCH SCRIPT ANATOMY AND COMMON #SBATCH OPTIONS
+--------------------------------------------------------------------
+- Lines starting with #SBATCH are read by Slurm as job options.
+- Lines starting with # followed by a space (not #SBATCH) are
+  normal shell comments.
+- Useful output filename placeholders:
+  %j -> Job ID
+  %A -> Array Job ID
+  %a -> Array Task ID
+  %N -> Node name
+
+Example batch script (job.sh):
+#!/bin/bash
+#SBATCH --job-name=demo_job
+#SBATCH --partition=compute
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=2
+#SBATCH --mem=2G
+#SBATCH --time=00:05:00
+#SBATCH --output=job_%j.out
+#SBATCH --error=job_%j.err
+
+echo "Hostname       : $(hostname)"
+echo "Job ID         : $SLURM_JOB_ID"
+echo "CPUs per task  : $SLURM_CPUS_PER_TASK"
+echo "Working dir    : $(pwd)"
+sleep 5
+echo "Job completed successfully."
+
+Submit & check:
+$ sbatch job.sh
+$ squeue -u $USER
+$ cat job_<JobID>.out
+
+
+6. KEY FILES, DAEMONS, AND TROUBLESHOOTING BASICS
+--------------------------------------------------------------------
+Key Configuration & State Files:
+- /etc/slurm/slurm.conf     : Main cluster configuration (cluster
+                              name, ControlMachine / controller
+                              settings, AuthType, Accounting,
+                              NodeName definitions, PartitionName).
+- /etc/slurm/slurmdbd.conf  : Database daemon settings (DbdHost,
+                              StorageType, StorageHost,
+                              StorageUser, StoragePass).
+- /etc/munge/munge.key      : Shared authentication key across
+                              nodes (strict ownership/permissions,
+                              typically owned by munge with 0400).
+
+Service & Log Checks (systemd / journalctl):
+- Check service status:
+  systemctl status munge slurmctld slurmdbd slurmd --no-pager
+- Restart/reload after config edits:
+  sudo systemctl restart munge
+  sudo systemctl restart slurmdbd
+  sudo systemctl restart slurmctld
+  sudo systemctl restart slurmd
+  sudo scontrol reconfigure   (apply slurm.conf updates)
+- Inspect logs if a daemon fails to start:
+  journalctl -u slurmctld -n 50 --no-pager
+  journalctl -u slurmd -n 50 --no-pager
+  journalctl -u slurmdbd -n 50 --no-pager
+  journalctl -u munge -n 50 --no-pager
+
+First Things to Check When Something Breaks:
+1. Is munge running and identical /etc/munge/munge.key used on all
+   nodes? Test with: munge -n | unmunge
+2. Are hostnames, /etc/hosts or DNS, and system clocks in sync
+   across controller and compute nodes?
+3. Do hardware specs in slurm.conf (CPUs, sockets, cores, real
+   memory) match each node's actual hardware?
+====================================================================
