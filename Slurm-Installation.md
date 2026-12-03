@@ -286,10 +286,12 @@ Once the controller and both compute nodes are in the `idle` state, configure `s
    ```
 2. Configure the database parameters:
    ```ini
+   # slurmDBD info
+   DbdAddr=192.168.76.112
    DbdHost=controller
    DbdPort=6819
-
    SlurmUser=hpcsa
+
    DebugLevel=verbose
 
    LogFile=/var/log/slurm/slurmdbd.log
