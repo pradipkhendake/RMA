@@ -1,113 +1,191 @@
+# OpenPBS Installation Guide (Source Build, Single Node)
+
+Based on the official OpenPBS build procedure (`INSTALL` in the [openpbs/openpbs](https://github.com/openpbs/openpbs) repository), with a custom install prefix of `/pbsdir`.
+
+| Item | Value |
+|------|-------|
+| Host | `pbs` |
+| Admin user | `admin1` |
+| Source | `https://github.com/openpbs/openpbs` (master branch) |
+| Install prefix | `/pbsdir` (official default is `/opt/pbs`) |
+| Setup type | Single node: server, scheduler, comm and MoM on one host |
+
+> **Note:** Every path below uses `/pbsdir`. If you build with the default prefix, replace `/pbsdir` with `/opt/pbs`.
+
+---
+
+## 1. Install Build Dependencies
+
 ```bash
-sudo apt install gcc make libtool libhwloc-dev libx11-dev libxt-dev libedit-dev libical-dev ncurses-dev perl postgresql-server-dev-all postgresql-contrib python3-dev tcl-dev tk-dev swig libexpat-dev libssl-dev libxext-dev libxft-dev autoconf automake g++ libcjson-dev
-sudo apt install expat libedit2 postgresql python3 postgresql-contrib sendmail-bin tcl tk libical3 postgresql-server-dev-all
+sudo apt update
+sudo apt install -y gcc make libtool libhwloc-dev libx11-dev libxt-dev \
+libedit-dev libical-dev ncurses-dev perl postgresql-server-dev-all \
+postgresql-contrib python3-dev tcl-dev tk-dev swig libexpat-dev \
+libssl-dev libxext-dev libxft-dev autoconf automake g++ libcjson-dev
+```
+
+## 2. Install Runtime Dependencies
+
+```bash
+sudo apt install -y expat libedit2 postgresql python3 postgresql-contrib \
+sendmail-bin tcl tk libical3
+```
+
+## 3. Create the Install Directory
+
+```bash
 sudo mkdir /pbsdir
-sudo chmod 777 /pbsdir
-cd /pbsdir/
+sudo chown "$USER":"$USER" /pbsdir
+```
+
+> `chmod 777 /pbsdir` also works for a lab, but `chown` to your user is safer.
+
+## 4. Download and Extract the Source
+
+```bash
+cd /pbsdir
 wget https://github.com/openpbs/openpbs/archive/refs/heads/master.tar.gz
-ls
 tar -zxvf master.tar.gz
 ```
 
+This creates `/pbsdir/openpbs-master/`.
 
-
-# Installing OpenPBS on Ubuntu 24.04
-
-This guide documents building and installing **OpenPBS** from source on **Ubuntu 24.04** using the `configure` workflow and workspace setup in `/pbsdir`[cite: 1].
-
-> **Note:** Ubuntu does not use SELinux by default and uses `apt` rather than `dnf`/`yum`, so the SELinux disable step in the upstream `INSTALL` guide does not apply on a standard Ubuntu setup[cite: 1].
-
----
-
-## 1. Install Build & Runtime Prerequisites and Download Source
-
-Run the prerequisite installations, create `/pbsdir`, download the OpenPBS source archive, and extract it[cite: 1]:
-
-```bash
-sudo apt install gcc make libtool libhwloc-dev libx11-dev libxt-dev libedit-dev libical-dev ncurses-dev perl postgresql-server-dev-all postgresql-contrib python3-dev tcl-dev tk-dev swig libexpat-dev libssl-dev libxext-dev libxft-dev autoconf automake g++ libcjson-dev
-sudo apt install expat libedit2 postgresql python3 postgresql-contrib sendmail-bin tcl tk libical3 postgresql-server-dev-all
-sudo mkdir /pbsdir
-sudo chmod 777 /pbsdir
-cd /pbsdir/
-wget [https://github.com/openpbs/openpbs/archive/refs/heads/master.tar.gz](https://github.com/openpbs/openpbs/archive/refs/heads/master.tar.gz)
-ls
-tar -zxvf master.tar.gz
-```
-
-* **Verification:** Check `ls -la /pbsdir` and confirm both `master.tar.gz` and the extracted `openpbs-master` directory are present.
-
----
-
-## 2. Enter Source Directory and Generate Build Files
-
-Move into the extracted source directory and generate the `configure` script[cite: 1]:
+## 5. Generate the Build System and Configure
 
 ```bash
 cd /pbsdir/openpbs-master
 ./autogen.sh
+./configure --prefix=/pbsdir
 ```
 
-* **Verification:** Confirm `./autogen.sh` finishes without errors and generates the `configure` script[cite: 1].
+## 6. Compile and Install
 
----
-
-## 3. Configure and Compile OpenPBS
-
-Configure the installation prefix to `/opt/pbs` and compile the binaries[cite: 1]:
+Run `make` **inside the source directory** (`/pbsdir/openpbs-master`), where the `Makefile` was generated.
 
 ```bash
-./configure --prefix=/opt/pbs
-make
-```
-
-* **Verification:** Confirm `./configure` reports no missing dependencies and `make` completes with exit status `0`[cite: 1].
-
----
-
-## 4. Install and Run Post-Install Configuration
-
-Install OpenPBS into `/opt/pbs` and run `pbs_postinstall` to initialize configuration and spool directories[cite: 1]:
-
-```bash
+cd /pbsdir/openpbs-master
+make -j"$(nproc)"
 sudo make install
-sudo /opt/pbs/libexec/pbs_postinstall
 ```
 
-* **Verification:** Confirm `/etc/pbs.conf` and `/opt/pbs/sbin/pbs_server` exist[cite: 1].
+## 7. Run the Post-Install Script
 
----
-
-## 5. Configure Services, Permissions, and Start PBS
-
-For a single-node setup running both server and execution daemons, enable `PBS_START_MOM=1` in `/etc/pbs.conf`, apply `setuid` permissions (`4755`) to `pbs_iff` and `pbs_rcp`, and start the PBS service[cite: 1]:
+The script lives under the install prefix, not under `/opt/pbs`:
 
 ```bash
-sudo sed -i 's/^PBS_START_MOM=.*/PBS_START_MOM=1/' /etc/pbs.conf
-sudo chmod 4755 /opt/pbs/sbin/pbs_iff /opt/pbs/sbin/pbs_rcp
+sudo /pbsdir/libexec/pbs_postinstall
+```
+
+It creates `/etc/pbs.conf`, sets up `PBS_HOME`, installs the init script and sets file permissions.
+
+> The copy in `openpbs-master/src/cmds/scripts/` is the source template. Always run the installed copy under `/pbsdir/libexec/`.
+
+## 8. Fix Setuid Permissions
+
+`pbs_iff` and `pbs_rcp` must be owned by root with the setuid bit, otherwise client commands such as `qstat` fail to authenticate.
+
+```bash
+sudo chmod 4755 /pbsdir/sbin/pbs_iff /pbsdir/sbin/pbs_rcp
+ls -l /pbsdir/sbin/pbs_iff /pbsdir/sbin/pbs_rcp
+```
+
+Expected: `-rwsr-xr-x 1 root root ...` (note the `s`).
+
+## 9. Configure `/etc/pbs.conf`
+
+```bash
+cat /etc/pbs.conf
+sudo sed -i 's/^PBS_START_MOM=0/PBS_START_MOM=1/' /etc/pbs.conf
+cat /etc/pbs.conf
+```
+
+Expected values for a single-node setup:
+
+```ini
+PBS_EXEC=/pbsdir
+PBS_SERVER=pbs
+PBS_START_SERVER=1
+PBS_START_SCHED=1
+PBS_START_COMM=1
+PBS_START_MOM=1
+PBS_HOME=/var/spool/pbs
+PBS_CORE_LIMIT=unlimited
+PBS_SCP=/usr/bin/scp
+```
+
+## 10. Start PBS
+
+```bash
 sudo /etc/init.d/pbs start
 ```
 
-* **Verification:** Run `ps -ef | grep pbs_` and confirm the PBS daemons (`pbs_server`, `pbs_sched`, `pbs_comm`, `pbs_mom`) are running[cite: 1].
-
----
-
-## 6. Load Environment and Verify Job Execution
-
-Source `/etc/profile.d/pbs.sh` (or log out and log back in) and verify server status, node availability, and job submission[cite: 1]:
+## 11. Load the PBS Environment
 
 ```bash
-. /etc/profile.d/pbs.sh
-qstat -B
-pbsnodes -a
-echo "sleep 60" | qsub
-qstat -a
+source /etc/profile.d/pbs.sh
 ```
 
-* **Verification:** Confirm `qstat -B` shows `Active`, `pbsnodes -a` shows the node in `free` state, and `qstat -a` displays the submitted test job[cite: 1].
+If that file is missing:
+
+```bash
+export PATH=/pbsdir/bin:/pbsdir/sbin:$PATH
+```
+
+To make it permanent:
+
+```bash
+echo 'export PATH=/pbsdir/bin:/pbsdir/sbin:$PATH' >> ~/.bashrc
+```
 
 ---
 
-## Troubleshooting Notes
+## 12. Verify the Installation
 
-* **Hostname Resolution:** Make sure the machine's hostname resolves properly in `/etc/hosts` before starting PBS services.
-* **PostgreSQL & Shell Paths:** If `pbs_postinstall` encounters issues initializing the database on Ubuntu 24.04, check logs under `/var/spool/pbs` for exact error details.
+```bash
+sudo /etc/init.d/pbs status
+qstat -B
+pbsnodes -a
+```
+
+| Check | Expected |
+|-------|----------|
+| `pbs status` | `pbs_server`, `pbs_sched`, `pbs_comm`, `pbs_mom` running |
+| `qstat -B` | Server `pbs` with status `Active` |
+| `pbsnodes -a` | Node `pbs` with `state = free` |
+
+### Submit a Test Job (as a normal user, not root)
+
+```bash
+cd ~
+echo "hostname; date" | qsub
+sleep 5
+qstat -x
+cat ~/STDIN.o*
+```
+
+The installation is complete when the job state is `F` (finished) and `STDIN.o<jobid>` shows the hostname and date.
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---------|-----|
+| `sudo: /opt/pbs/libexec/pbs_postinstall: command not found` | Prefix is `/pbsdir`. Run `sudo /pbsdir/libexec/pbs_postinstall`. |
+| `make: *** No targets specified and no makefile found` | Run `make` inside `/pbsdir/openpbs-master`, not `/pbsdir`. |
+| `qstat: command not found` | `export PATH=/pbsdir/bin:/pbsdir/sbin:$PATH` |
+| `qstat` fails with authentication / `pbs_iff` error | `sudo chmod 4755 /pbsdir/sbin/pbs_iff /pbsdir/sbin/pbs_rcp` |
+| Node shows `state = down` | Check `PBS_START_MOM=1` in `/etc/pbs.conf`, then `sudo /etc/init.d/pbs restart` |
+| Job stuck in `Q` | `qmgr -c "set server scheduling=true"`, then check `pbsnodes -a` |
+| Daemons not starting | Check logs in `/var/spool/pbs/server_logs/` and `/var/spool/pbs/mom_logs/` |
+
+## Useful Commands
+
+```bash
+sudo /etc/init.d/pbs start|stop|restart|status
+qstat -a            # list jobs
+qstat -Qf           # queue details
+qmgr -c "print server"   # dump server configuration
+pbsnodes -a         # node status
+qdel <jobid>        # delete a job
+```
