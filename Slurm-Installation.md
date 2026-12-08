@@ -380,3 +380,9 @@ Once the controller and both compute nodes are in the `idle` state, configure `s
    sudo systemctl status mysql
    sinfo
    ```
+
+3. If u Have done any Changes in the slurm.conf then it should be copied on compute 1,2's slurm.conf because slurm.conf should be always same on all nodes:
+   ```bash
+   sudo scp -r /slurmdir/slurm-20.11.9/etc/slurm.conf hpcsa@compute1:/slurmdir/slurm-20.11.9/etc/slurm.conf
+   sudo scp -r /slurmdir/slurm-20.11.9/etc/slurm.conf hpcsa@compute2:/slurmdir/slurm-20.11.9/etc/slurm.conf
+   ```
